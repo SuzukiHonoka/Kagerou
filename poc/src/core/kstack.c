@@ -144,7 +144,7 @@ uintptr_t leak_current_x22(uintptr_t lo, uintptr_t hi)
 	pe.type = PERF_TYPE_SOFTWARE;
 	pe.size = sizeof(pe);
 	pe.config = PERF_COUNT_SW_CPU_CLOCK;
-	pe.sample_period = 200000;
+	pe.sample_period = 20000;
 	pe.sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_REGS_INTR;
 	pe.sample_regs_intr = (1ULL << PERF_REGS_N) - 1;
 	pe.disabled = 1;
@@ -167,7 +167,7 @@ uintptr_t leak_current_x22(uintptr_t lo, uintptr_t hi)
 	}
 
 	ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
-	for (int i = 0; i < 100000; i++)
+	for (int i = 0; i < 400000; i++)
 		syscall(__NR_getpid);
 	ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
 
@@ -192,7 +192,7 @@ uintptr_t leak_current_x22(uintptr_t lo, uintptr_t hi)
 			uint64_t abi = *(uint64_t *)p;
 			p += 8;
 			nsamp++;
-			if (abi == 2 && ip >= lo && ip < hi) {
+			if (abi == 2 && ((ip >= lo && ip < hi) || getenv("KSTACK_ANYIP"))) {
 				uint64_t *r = (uint64_t *)p;
 				uintptr_t task = (uintptr_t)r[22];
 				if (getenv("KSTACK_REGS") && nsamp < 64 && nsamp > 0) {
@@ -235,7 +235,7 @@ uintptr_t leak_current_x22(uintptr_t lo, uintptr_t hi)
 			best = hist[i].v;
 		}
 	}
-	if (!best || best_cnt < 16) {
+	if (!best || best_cnt < 8) {
 		pr_error("current: no stable x22 (best=%zu samples=%d)\n",
 			 best_cnt, nsamp);
 		return 0;
