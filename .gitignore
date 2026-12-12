@@ -32,3 +32,7 @@ kernel/modules.order
 __pycache__/
 *.pyc
 .DS_Store
+
+# su client / daemon build output
+poc/scripts/su
+poc/scripts/sud

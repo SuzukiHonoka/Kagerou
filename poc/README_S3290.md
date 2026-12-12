@@ -101,9 +101,11 @@ persistent.
 `root.sh` leaves a root daemon behind, and `scripts/su.c` is its client:
 
 ```sh
-adb push sud su /data/local/tmp/
+adb push sud su install-su.sh /data/local/tmp/
+adb shell 'chmod 755 /data/local/tmp/{sud,su,install-su.sh}'
 adb shell '/data/local/tmp/root.sh -d'        # starts the daemon
-adb shell '/data/local/tmp/su -c "id"'
+adb shell '/data/local/tmp/install-su.sh'     # puts su in $PATH
+adb shell 'su'                                # root shell
 ```
 
 A **setuid binary cannot do this job here.** Android clears the capability
@@ -126,12 +128,35 @@ was given, and streams stdout/stderr back followed by a 4-byte exit status.
 
 Limits worth knowing:
 
-- No interactive shell over the socket (there is no tty); use `root.sh -i` for
-  that. stdin is forwarded, so `echo x | su -c 'cat'` works.
 - The daemon dies at reboot, like everything else here. `root.sh -d` brings it
   back in about four seconds.
-- `su` is not on `PATH` — `/system` is read-only, so it lives at an absolute
-  path. `alias su=/data/local/tmp/su` in a shell gets the habit back.
+
+### Getting `su` onto PATH
+
+`/` is ext4 mounted `ro`, and writing into it would fail dm-verity on the next
+boot, so `install-su.sh` does not touch the partition. It mounts an overlayfs
+over `/system` with the upper layer in `/data/adb/ovl/upper` and copies `su`
+into `upper/bin/`. Only that one file is added; every other path resolves
+straight through to the real `/system`. `adb shell` and anything else in the
+shell mount namespace then see `/system/bin/su`.
+
+Nothing on disk changes and the mount disappears at reboot, which matches the
+permissive state — both are gone together, so you never end up with a `su` that
+cannot work. zygote and app processes live in their own mount namespace and will
+not see the overlay; they are supposed to reach the daemon through
+`@kagerou_su` instead (that is what a manager app would do).
+
+To undo it in the running session: `su -c 'umount -l /system'`.
+
+### Interactive shell
+
+`su` with no arguments asks the daemon for a pty and runs `/system/bin/sh -i` on
+the slave side, so line editing, `^C`/`^Z` and job control behave like a normal
+root shell. The client puts its own tty in raw mode first; without that both
+ttys echo and `^C` would kill the client instead of the remote job.
+
+`su -c '...'` keeps the old pipe path, and stdin is still forwarded, so
+`echo x | su -c cat` works.
 
 ## KernelSU module: loads, then panics
 

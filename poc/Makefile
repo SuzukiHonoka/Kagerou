@@ -31,12 +31,20 @@ CFLAGS := -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function
   -DUSE_SENDMSG_CARRIER=1
 LDFLAGS := -fPIE -pie -pthread
 
-.PHONY: all clean
+.PHONY: all clean su sud
 
 all: ghostlock
 
 ghostlock: $(SRCS)
 	$(NDK_CC) $(CFLAGS) $(LDFLAGS) $^ -o $@
 
+# The root daemon and its client (see README_S3290.md).  Not part of `all`:
+# they are only useful once the chain has run.
+su: scripts/su.c
+	$(NDK_CC) -O2 -Wall -Wextra -fPIE -pie $< -o scripts/su
+
+sud: scripts/sud.c
+	$(NDK_CC) -O2 -Wall -Wextra -fPIE -pie $< -o scripts/sud
+
 clean:
-	rm -f ghostlock
+	rm -f ghostlock scripts/su scripts/sud
