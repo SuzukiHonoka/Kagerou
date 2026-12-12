@@ -83,6 +83,35 @@ Two build fixes were needed and are in this branch: `SRCS` was missing
 `src/core/kstack.c`, and the prebuilt toolchain path was hardcoded to
 `linux-x86_64`.
 
+## Side effect: the framework dies after a while
+
+Zeroing eight bytes at `selinux_state` clears more than `enforcing`. The same
+word holds `checkreqprot`, `initialized` and `policycap[]`, and clearing
+`initialized` makes the kernel believe no policy was ever loaded:
+
+```
+SELinux: security_sid_to_context_core: called before initial load_policy on unknown SID 1403
+binder: 4287:4287 transaction failed 29201/-22, size 88-0 line 3250
+```
+
+From there binder rejects transactions, `system_server` and `zygote64` die, and
+the panel goes black while the kernel keeps running — adbd is still up and
+`ps` still shows ~780 processes, so the device looks dead but is not.
+
+Two consequences worth knowing:
+
+- **Software reboot stops working.** Property service can no longer evaluate
+  `sys.powerctl`, so `adb reboot`, `/system/bin/reboot` and `svc power reboot`
+  all fail. Recover with the power button (hold ~12 s) or, while a root session
+  is still alive, `echo b > /proc/sysrq-trigger`.
+- **A root session is a short window.** Measured on this unit: last chain run
+  at 22:20, framework dead by 22:31. Do what you need and reboot; do not leave
+  the device sitting in this state.
+
+There is no way to write only the `enforcing` byte here — the primitive stores a
+full 8 bytes, and the value it can store is an address, so the neighbouring
+fields cannot be preserved.
+
 ## Non-persistent
 
 This is a runtime write into kernel memory. Nothing is written to any
