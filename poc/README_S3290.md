@@ -74,6 +74,28 @@ kernel address that means bytes 0 and 1 are zero and byte 3 is not — a
 shape performs only dirties the kernel log. `STACK_VALUE_OFF` takes the value as
 an image offset so it follows the slide; a fixed absolute address cannot.
 
+## Running it
+
+`scripts/root.sh` does the three steps above and nothing else:
+
+```sh
+adb push ghostlock /data/local/tmp/ghostlock
+adb push scripts/root.sh /data/local/tmp/root.sh
+adb shell 'chmod 755 /data/local/tmp/root.sh /data/local/tmp/ghostlock'
+
+adb shell '/data/local/tmp/root.sh'              # id
+adb shell '/data/local/tmp/root.sh "ls -l /data"'
+adb shell '/data/local/tmp/root.sh -i'           # interactive shell
+```
+
+It re-fits the slide on every run, so it is safe to call after a reboot. It
+aborts before the cred write if the SELinux step did not take, rather than
+leaving a uid-0 process that cannot do anything. Set `GHOSTLOCK` to point at a
+binary somewhere other than next to the script.
+
+Treat a root session as a short window and reboot when done; nothing here is
+persistent.
+
 ## Why not just zero `selinux_state`
 
 Zeroing eight bytes at `selinux_state` also clears `initialized`, and that takes
