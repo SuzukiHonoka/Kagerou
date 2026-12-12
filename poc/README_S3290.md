@@ -96,6 +96,84 @@ binary somewhere other than next to the script.
 Treat a root session as a short window and reboot when done; nothing here is
 persistent.
 
+## su for other processes
+
+`root.sh` leaves a root daemon behind, and `scripts/su.c` is its client:
+
+```sh
+adb push sud su /data/local/tmp/
+adb shell '/data/local/tmp/root.sh -d'        # starts the daemon
+adb shell '/data/local/tmp/su -c "id"'
+```
+
+A **setuid binary cannot do this job here.** Android clears the capability
+bounding set for shell and app processes:
+
+```
+CapBnd: 00000000008000c0      # only SETGID, SETUID, SYS_NICE
+```
+
+so an exec of a setuid-root file does give `euid=0`, but with `CapEff=0` — a
+uid-0 process that still cannot read another owner's files, mount, or insmod.
+Measured on this unit by installing a setuid binary on a tmpfs and running it
+from `adb shell`.
+
+The daemon works because it is forked from the exploit's child, which has
+`cap_eff=0xffffffff`; capabilities are inherited, not granted. It listens on the
+abstract socket `@kagerou_su`, checks the peer's uid with `SO_PEERCRED` against
+`/data/adb/su/allowlist` (uid 0, 1000 and 2000 always allowed), runs the argv it
+was given, and streams stdout/stderr back followed by a 4-byte exit status.
+
+Limits worth knowing:
+
+- No interactive shell over the socket (there is no tty); use `root.sh -i` for
+  that. stdin is forwarded, so `echo x | su -c 'cat'` works.
+- The daemon dies at reboot, like everything else here. `root.sh -d` brings it
+  back in about four seconds.
+- `su` is not on `PATH` — `/system` is read-only, so it lives at an absolute
+  path. `alias su=/data/local/tmp/su` in a shell gets the habit back.
+
+## KernelSU module: loads, then panics
+
+The tree ships `kernelsu.ko` + `ksud` + a manager APK, and the intended path is
+KernelSU-Next as an LKM. It does not work on this build. What was tried, in the
+order the app does it:
+
+1. patch the module's 199 undefined symbols to `kbase + offset` from
+   `ksu_syms.tsv` (`scripts/patch_ko.py`, offline equivalent of `ElfPatch.java`);
+2. write `sig_enforce = 0` (`0x27b9558`) — required, `CONFIG_MODULE_SIG_FORCE=y`
+   and the module is unsigned;
+3. install the manager APK, then `insmod kernelsu_r5g.ko allow_shell=1`.
+
+The module loads — it appears as `kernelsu(OE+)` in `/proc/modules` — and then
+dies in its own init:
+
+```
+Unable to handle kernel NULL pointer dereference at virtual address 0
+Internal error: Oops: 86000005 [#1] PREEMPT SMP
+Modules linked in: kernelsu(OE+) ...
+Process insmod (pid: 3743)
+pc :           (null)
+lr :           (null)
+```
+
+`pc = lr = 0` is a call through a function pointer that was never set. Reproduced
+twice, including with the manager installed first (the app installs it before
+loading so the module can find and crown it). Note this is not the patching: the
+`.data` and `.text` offsets in `ksu_syms.tsv` match this kernel exactly (delta 0
+on every symbol checked), so the module was built for this very build.
+
+The module's own `ksu_r5g_stage` also reads `task_struct` at fixed offsets
+(`[SP_EL0+0x628]`, `+0x7e0`) and opens `/data/local/tmp/ksu_boot.log`; it is a
+device-specific adaptation, and whatever it expects after that is missing here.
+Without its source this is not debuggable by inspection — the practical fix is to
+build KernelSU-Next from source against `android_kernel_sharp_msm4.19-r` with
+`SH-51A-S3290-config.txt`, not to reuse the 908SH module.
+
+Until then, `sud` + `su` above is the working substitute: no per-app manager UI,
+but a real uid-0 execution channel for anything that can exec the client.
+
+
 ## Why not just zero `selinux_state`
 
 Zeroing eight bytes at `selinux_state` also clears `initialized`, and that takes

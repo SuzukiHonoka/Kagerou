@@ -20,6 +20,11 @@
 #   ./root.sh                 # id
 #   ./root.sh 'ls -l /data'
 #   ./root.sh -i              # interactive root shell
+#   ./root.sh -d              # just start the root daemon for ./su
+#
+# Also starts ./sud (the root command daemon) so ./su -c '...' works from any
+# process without paying for the chain again.  See sud.c for why a setuid
+# binary cannot do this job on Android.
 #
 # Environment:
 #   GHOSTLOCK   path to the built binary (default: next to this script)
@@ -57,8 +62,24 @@ if [ "${1:-}" = "-i" ]; then
   exec env KASLR_SLIDE=$S "$G" --root-write "exec /system/bin/sh -i"
 fi
 
+# Bring the root daemon up (idempotent: a second bind fails quietly), so that
+# ./su -c '...' works from any process without re-running the chain.
+DAEMON=
+if [ -x "$DIR/sud" ]; then
+  DAEMON="'$DIR/sud' >/dev/null 2>&1;"
+fi
+
+# -d only starts the daemon and stops there.
+if [ "${1:-}" = "-d" ]; then
+  [ -n "$DAEMON" ] || { echo "root.sh: no sud next to the script" >&2; exit 1; }
+  KASLR_SLIDE=$S "$G" --root-write "mkdir -p /data/adb/su; $DAEMON true" >/dev/null 2>&1
+  sleep 1
+  pidof sud >/dev/null 2>&1 && echo "root daemon running" || echo "root daemon failed to start"
+  exit 0
+fi
+
 rm -f "$OUT"
-KASLR_SLIDE=$S "$G" --root-write "( ${1:-id} ) > $OUT 2>&1" >/dev/null 2>&1
+KASLR_SLIDE=$S "$G" --root-write "mkdir -p /data/adb/su; $DAEMON ( ${1:-id} ) > $OUT 2>&1" >/dev/null 2>&1
 sleep 1
 cat "$OUT" 2>/dev/null
 rm -f "$OUT"
