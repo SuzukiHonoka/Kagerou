@@ -242,7 +242,8 @@ leaves the page saying 1, so `getenforce` and `security_getenforce()` report
 permissive while adbd, `system_server` and `installd` keep behaving as if the
 kernel were enforcing.  Both fields have to be zeroed.
 
-`ghostlock --status-page` does it, and `root.sh` runs it as step 3:
+`ghostlock --status-page` does it, and `root.sh` runs it as step 4 (after the
+cred write, because the perf breakpoints need CAP_SYS_ADMIN):
 
 ```
 [*] status page: version=1 seq=0 enforcing=1 policyload=0 deny_unknown=1
