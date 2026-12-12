@@ -267,8 +267,12 @@ void run_main_route_threads(void) {
     usleep(1000);
   usleep(50000);
   errno = 0;
+  pr_info("pre-requeue: f_wait=%u f_pi_target=%u waiter_waiting=%d owner_started=%d waiter_tid=%d owner_tid=%d\n",
+          f_wait, f_pi_target, atomic_load(&waiter_waiting),
+          atomic_load(&owner_started), atomic_load(&waiter_tid),
+          atomic_load(&owner_tid));
   long rret = futex_op(&f_wait, FUTEX_CMP_REQUEUE_PI, 1, (void *)1, &f_pi_target, 0);
-  pr_info("requeue_pi returned ret=%ld errno=%d\n", rret, errno);
+  pr_info("requeue_pi returned ret=%ld errno=%d f_wait=%u\n", rret, errno, f_wait);
   while (!atomic_load(&route_done)) usleep(5000);
 }
 
@@ -1116,8 +1120,8 @@ static int run_root_write(int argc, char **argv) {
    * exec without tripping commit_creds' BUG_ON(task->cred != old).  Keeping it
    * to one run also avoids the stale pi_waiters node that a second chain would
    * have to walk. */
-  setenv("STACK_CHILD_TARGET", "1", 1);
-  setenv("STACK_PARENT_ADDR", val, 1);
+  setenv("STACK_PARENT_WRITE", "1", 1);
+  setenv("STACK_VALUE_ADDR", val, 1);
   if (env_flag("OWNER_SELF", 1)) {
     char obuf[32];
     snprintf(obuf, sizeof(obuf), "%#zx", (size_t)task);
@@ -1125,8 +1129,8 @@ static int run_root_write(int argc, char **argv) {
   }
   pr_info("root: writing cred\n");
   do_stack_write(cred_slot);
-  unsetenv("STACK_CHILD_TARGET");
-  unsetenv("STACK_PARENT_ADDR");
+  unsetenv("STACK_PARENT_WRITE");
+  unsetenv("STACK_VALUE_ADDR");
   usleep(50000);
 
   uid_t ru = -1, eu = -1, su = -1;
