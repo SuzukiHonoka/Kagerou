@@ -31,7 +31,7 @@ CFLAGS := -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function
   -DUSE_SENDMSG_CARRIER=1
 LDFLAGS := -fPIE -pie -pthread
 
-.PHONY: all clean su sud
+.PHONY: all clean su sud bpstat
 
 all: ghostlock
 
@@ -46,5 +46,12 @@ su: scripts/su.c
 sud: scripts/sud.c
 	$(NDK_CC) -O2 -Wall -Wextra -fPIE -pie $< -o scripts/sud
 
+# Diagnostic: reads selinux_ss.status_page and the pfn the kernel derives from
+# it with two perf execution breakpoints.  `ghostlock --status-page` does the
+# same thing internally; this one exists to re-measure on a new build without
+# running the chain.  Not part of `all`.
+bpstat: scripts/bpstat.c
+	$(NDK_CC) -O2 -Wall -Wextra -D_GNU_SOURCE -fPIE -pie $< -o scripts/bpstat
+
 clean:
-	rm -f ghostlock scripts/su scripts/sud
+	rm -f ghostlock scripts/su scripts/sud scripts/bpstat

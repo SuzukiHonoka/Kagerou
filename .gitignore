@@ -36,3 +36,6 @@ __pycache__/
 # su client / daemon build output
 poc/scripts/su
 poc/scripts/sud
+
+# perf-breakpoint diagnostic
+poc/scripts/bpstat

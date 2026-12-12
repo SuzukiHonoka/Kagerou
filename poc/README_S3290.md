@@ -76,7 +76,8 @@ an image offset so it follows the slide; a fixed absolute address cannot.
 
 ## Running it
 
-`scripts/root.sh` does the three steps above and nothing else:
+`scripts/root.sh` does the steps above (fit, SELinux, status page, cred) and
+nothing else:
 
 ```sh
 adb push ghostlock /data/local/tmp/ghostlock
@@ -221,6 +222,78 @@ With the value write above, `initialized` stays set, the policy engine keeps
 working and the framework survives: `enforce` reads 0, `dmesg` shows no
 `initial load_policy` errors, and `system_server` / `zygote64` stay up with no
 binder failures.
+
+## `enforce` reading 0 is not enough: the status page
+
+`/sys/fs/selinux/enforce` is not what most processes ask.  `libselinux`'s
+`selinux_status_open()` mmaps `/sys/fs/selinux/status` once and then answers
+`selinux_status_getenforce()` out of that page, and the page is a separate copy
+of the flag:
+
+```
++0x0 u32 version        +0x4 u32 sequence
++0x8 u32 enforcing      +0xc u32 policyload      +0x10 u32 deny_unknown
+```
+
+The only writer is `sel_write_enforce()` -> `selinux_status_update_setenforce()`,
+and it only runs when the value actually changes.  Writing 0 into
+`selinux_state.enforcing` behind SELinux's back — which is what the chain does —
+leaves the page saying 1, so `getenforce` and `security_getenforce()` report
+permissive while adbd, `system_server` and `installd` keep behaving as if the
+kernel were enforcing.  Both fields have to be zeroed.
+
+`ghostlock --status-page` does it, and `root.sh` runs it as step 3:
+
+```
+[*] status page: version=1 seq=0 enforcing=1 policyload=0 deny_unknown=1
+[*] kaslr_base = 0xffffff9410280000 (slide 0x1408200000)
+[*] status: samples page=2 pfn=1 (ip 0xffffff94106b6564 / 0xffffff94106a39c8)
+[*] status: page=0xffffffbfbb1ac1c0 pfn=0x346b07 vmemmap=0xffffffbfae000000 memstart=0xffffffd480000000
+[*] status: phys=0x346b07000 direct=0xffffffeec6b07000 target=0xffffffeec6b07008
+[*] write 2/2: status_page->enforcing <- 0
+[*] after: version=1 seq=0 enforcing=0 policyload=0 deny_unknown=1
+[+] status page and selinux_state agree: permissive
+```
+
+### Getting the page's address
+
+The page comes from `alloc_page()`, so it has no symbol and no offset: the only
+way in is `selinux_state.ss->status_page`.  Two perf execution breakpoints read
+it out of the kernel's own registers, triggered by one `mmap()` of the status
+file:
+
+| breakpoint | offset | register |
+| --- | --- | --- |
+| `selinux_kernel_status_page+0x24` (`cbnz x20`) | `0x436564` | `x20` = `ss->status_page` |
+| `sel_mmap_handle_status+0x68` (`bl remap_pfn_range`) | `0x4239c8` | `x2` = `page_to_pfn(page)` |
+
+The trap is taken *before* the instruction, so both values are already loaded.
+Kernel breakpoints are per-CPU (`perf_event_open(..., pid=-1, cpu=0, ...)`),
+hence the pin to core 0.  `samples page=2 pfn=1` is normal: the `open()` and the
+`mmap()` both pass the first breakpoint.
+
+Taking the pfn from the kernel rather than computing it matters, because
+`memstart_addr` on this device is **not** the start of RAM:
+
+```
+memstart_addr = 0xffffffd480000000        (= -174 GiB)
+__phys_to_virt(x) = (x - memstart_addr) | PAGE_OFFSET
+```
+
+so the linear map sits 174 GiB above `PAGE_OFFSET` and a 12 GiB device has pages
+at `0xffffffec00000000`..`0xfffffffb80000000`.  `--status-page` derives
+`memstart_addr` from the two measured values instead of assuming it
+(`vmemmap = page - pfn*64`, then `VMEMMAP_START - vmemmap`), and refuses to write
+unless the pfn is below 16 GiB and the result is a linear address.
+
+**Do not trust `P0_PHYS_OFFSET` / `data_addr()` / `direct_to_page()` in this
+tree on S3290.**  They assume `PHYS_OFFSET == 0x80000000` and are off by
+`0x2b80000000`.  Nothing in stack mode uses them (`do_stack_write()` is fed
+canonical image addresses, `kaslr_base + off`), which is why the chain works
+anyway — but a heap-mode run would write through a wrong alias.
+
+`scripts/bpstat.c` (`make bpstat`) is the same read primitive without the write
+chain, for re-measuring after an OTA.
 
 ## Do not use `STACK_CHILD_TARGET` here
 
