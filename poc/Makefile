@@ -1,7 +1,18 @@
 API ?= 35
 
 NDK_ROOT ?= $(or $(ANDROID_NDK_HOME),$(ANDROID_NDK_ROOT))
-NDK_CC := $(NDK_ROOT)/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android$(API)-clang
+
+# The NDK ships one prebuilt toolchain per host. Hardcoding linux-x86_64 breaks
+# the build on macOS (and on the x86_64 binaries that Apple silicon runs under
+# Rosetta), so detect the host instead.
+HOST_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
+ifeq ($(HOST_OS),darwin)
+  NDK_HOST := darwin-x86_64
+else
+  NDK_HOST := linux-x86_64
+endif
+
+NDK_CC := $(NDK_ROOT)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin/aarch64-linux-android$(API)-clang
 
 SRCS := \
   src/core/main.c \
@@ -12,7 +23,8 @@ SRCS := \
   src/core/root.c \
   src/core/miniadb.c \
   src/core/umh_root.c \
-  src/core/sendmsg_carrier.c
+  src/core/sendmsg_carrier.c \
+  src/core/kstack.c
 
 CFLAGS := -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function \
   -Isrc/core -Isrc/devices -DTARGET_CONFIG_H=\"aquos_r5g/target.h\" \
