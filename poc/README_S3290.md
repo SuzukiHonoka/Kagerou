@@ -288,10 +288,11 @@ at `0xffffffec00000000`..`0xfffffffb80000000`.  `--status-page` derives
 unless the pfn is below 16 GiB and the result is a linear address.
 
 **Do not trust `P0_PHYS_OFFSET` / `data_addr()` / `direct_to_page()` in this
-tree on S3290.**  They assume `PHYS_OFFSET == 0x80000000` and are off by
-`0x2b80000000`.  Nothing in stack mode uses them (`do_stack_write()` is fed
-canonical image addresses, `kaslr_base + off`), which is why the chain works
-anyway — but a heap-mode run would write through a wrong alias.
+tree on S3290.**  They assume `PHYS_OFFSET == 0x80000000`, so they land
+`0x2c00000000` (176 GiB) below the real alias.  Nothing in stack mode uses them
+(`do_stack_write()` is fed canonical image addresses, `kaslr_base + off`), which
+is why the chain works anyway — but a heap-mode run would write through a wrong
+alias.
 
 `scripts/bpstat.c` (`make bpstat`) is the same read primitive without the write
 chain, for re-measuring after an OTA.
