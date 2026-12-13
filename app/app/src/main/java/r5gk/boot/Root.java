@@ -7,11 +7,10 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Runs one command as root.
- *
+ * <p>
  * Two routes, in order: through Shizuku, i.e. as shell executing `su` (works
- * when the shell uid is on the KernelSU allowlist), then as the app itself
- * (which makes KernelSU show its grant dialog on first use).  This is the same
- * thing libsu would do, without pulling in a dependency for it.
+ * when Shell is granted in Magisk Manager), then as the app itself (works when
+ * Kagerou is granted in Magisk Manager -> Superuser).
  */
 final class Root {
 
@@ -52,7 +51,7 @@ final class Root {
      */
     static synchronized String run(String cmd, long timeoutMs) {
         if (!prepare()) {
-            return "No root shell: start Shizuku, or allow Kagerou (or Shell) in the KernelSU manager.";
+            return "No root shell: grant Shell or Kagerou in Magisk Manager -> Superuser.";
         }
         return route == VIA_SHIZUKU ? shizuku(cmd, timeoutMs) : app(cmd, timeoutMs);
     }
@@ -62,9 +61,7 @@ final class Root {
     }
 
     private static boolean probe(boolean viaShizuku) {
-        // The app route makes KernelSU pop its grant dialog, so it needs long
-        // enough for the user to answer it.
-        long timeout = viaShizuku ? 6000 : 25000;
+        long timeout = viaShizuku ? 6000 : 15000;
         String out = viaShizuku ? shizuku("/system/bin/id", timeout) : app("/system/bin/id", timeout);
         return out.contains("uid=0");
     }
@@ -76,8 +73,7 @@ final class Root {
     }
 
     private static String app(String cmd, long timeoutMs) {
-        // libsu first: it handles the "su still starting / user answers the
-        // KernelSU prompt" dance for us.
+        // libsu first for Magisk su invocation.
         try (com.topjohnwu.superuser.Shell shell = com.topjohnwu.superuser.Shell.Builder
                 .create()
                 .setTimeout((int) Math.max(5, timeoutMs / 1000))
@@ -98,10 +94,10 @@ final class Root {
             for (String line : err) {
                 sb.append(line).append('\n');
             }
-            if (sb.length() == 0 && result.getCode() != 0) {
+            if (sb.isEmpty() && result.getCode() != 0) {
                 sb.append("su exited with ").append(result.getCode());
             }
-            return sb.length() == 0 ? "(no output)" : sb.toString();
+            return sb.isEmpty() ? "(no output)" : sb.toString();
         } catch (Throwable t) {
             return fallbackSu(cmd, timeoutMs);
         }
@@ -145,7 +141,7 @@ final class Root {
             }
         }
         synchronized (out) {
-            return out.length() == 0 ? "(no output)" : out.toString();
+            return out.isEmpty() ? "(no output)" : out.toString();
         }
     }
 }

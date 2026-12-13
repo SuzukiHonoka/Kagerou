@@ -21,5 +21,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "R5GKsuBoot"
+rootProject.name = "Kagerou"
 include(":app")

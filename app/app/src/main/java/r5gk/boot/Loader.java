@@ -8,27 +8,23 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * Staging for the exploit.
- *
- * The APK's assets are unpacked twice: once into the app-private directory,
- * where ElfPatch rewrites the module, and once into the app's external files
- * directory.  The second copy exists because everything is executed as the
- * shell user: it cannot read /data/data/<pkg>, but it can read and copy
- * /storage/emulated/0/Android/data/<pkg>/files without any permission.
+ * Staging for the bootless Magisk v31.1 runtime assets.
+ * <p>
+ * The APK's assets are unpacked into the app's external files directory so the
+ * shell process (via Shizuku) can copy them into /data/local/tmp/r5gk without
+ * reading /data/data/<pkg>.
  */
 final class Loader {
 
     static final String[] ASSETS = {
-            "r5g.bin", "kernelsu.ko", "magiskpolicy",
-            "ksu_enforce.sh", "ksu_load.sh", "ksu_syms.tsv",
-            // The userspace half of KernelSU: after the module is in, this is
-            // what creates /data/adb, the daemon and the module mounts.
-            "ksud",
-            // Merges modules_update into modules/ and brings Zygisk up; the
-            // post-fs-data stage that normally does it never runs here.
-            "ksu_modules.sh",
-            // Installed by the shell after root; the app itself never gets to
-            // write /data/app without a user prompt.
+            "r5g.bin",
+            "ctxrun",
+            "magisk",
+            "magiskpolicy",
+            "busybox",
+            "util_functions.sh",
+            "magisk_load.sh",
+            // Official Magisk v31.1 Manager APK, installed via pm install -r.
             "manager.apk",
     };
 

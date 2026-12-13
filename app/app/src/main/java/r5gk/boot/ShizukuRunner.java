@@ -2,13 +2,15 @@ package r5gk.boot;
 
 import android.content.pm.PackageManager;
 
+import java.nio.charset.StandardCharsets;
+
 import moe.shizuku.server.IRemoteProcess;
 import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
 
 /**
  * Thin wrapper over Shizuku's remote process API.
- *
+ * <p>
  * The exploit needs perf_event_open to fit the KASLR slide, and the device
  * policy grants that only to shell / runas_app / a few system domains.  An
  * app that has Shizuku running can borrow the shell context for a child
@@ -66,7 +68,7 @@ final class ShizukuRunner {
                     int n;
                     while ((n = in.read(buf)) > 0) {
                         synchronized (out) {
-                            out.append(new String(buf, 0, n, "UTF-8"));
+                            out.append(new String(buf, 0, n, StandardCharsets.UTF_8));
                         }
                     }
                 } catch (Exception ignored) {
@@ -87,7 +89,7 @@ final class ShizukuRunner {
             return "Shizuku 执行失败：" + t;
         }
         synchronized (out) {
-            return out.length() == 0 ? "(无输出)" : out.toString();
+            return out.isEmpty() ? "(无输出)" : out.toString();
         }
     }
 }

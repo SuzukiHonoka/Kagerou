@@ -159,45 +159,35 @@ ttys echo and `^C` would kill the client instead of the remote job.
 `su -c '...'` keeps the old pipe path, and stdin is still forwarded, so
 `echo x | su -c cat` works.
 
-## KernelSU module: loads, then panics
+## Userland root manager: bootless Magisk v31.1 (replaces KernelSU LKM)
 
-The tree ships `kernelsu.ko` + `ksud` + a manager APK, and the intended path is
-KernelSU-Next as an LKM. It does not work on this build. What was tried, in the
-order the app does it:
+KernelSU-Next LKM cannot load cleanly on S3290 (`CONFIG_MODULE_SIG_FORCE=y` with
+unpublished `verity.pk8`, `CONFIG_MODVERSIONS=y` with Clang 10.0.7 CRC mismatch,
+and the 908SH `kernelsu.ko` dereferencing NULL during init).
 
-1. patch the module's 199 undefined symbols to `kbase + offset` from
-   `ksu_syms.tsv` (`scripts/patch_ko.py`, offline equivalent of `ElfPatch.java`);
-2. write `sig_enforce = 0` (`0x27b9558`) — required, `CONFIG_MODULE_SIG_FORCE=y`
-   and the module is unsigned;
-3. install the manager APK, then `insmod kernelsu_r5g.ko allow_shell=1`.
+Instead, `scripts/start-magisk.sh` (and the Kagerou app's `magisk_load.sh`) runs
+**Magisk v31.1** purely in RAM for userland `su` control — no `.ko`, no partition
+writes, no boot patching:
 
-The module loads — it appears as `kernelsu(OE+)` in `/proc/modules` — and then
-dies in its own init:
+1. Patch live SELinux policy via `magiskpolicy --live --magisk`.
+2. Switch into the permissive `u:r:magisk:s0` domain via `scripts/ctxrun` before
+   mounting overlayfs (so overlayfs captures `u:r:magisk:s0` as `creator_cred`,
+   not `u:r:kernel:s0`).
+3. Mount `tmpfs` on `/debug_ramdisk` (`MAGISKTMP`), `devpts` on
+   `/debug_ramdisk/.magisk/pts` (for interactive PTYs like Termux), and a RAM-only
+   `overlayfs` on `/system/bin` exposing `su` and `magisk`. Because `/` is `shared:1`
+   in PID 1 and `master:1` in `zygote64` and every app, all running and future
+   Android apps see `/system/bin/su` immediately with no zygote restart.
+4. Start `/debug_ramdisk/magisk --daemon` in `u:r:magisk:s0` and trigger
+   `--post-fs-data`, `--service`, and `--boot-complete` (with empty modules dir).
+5. Replace `/data/adb/magisk/{magiskboot,magiskinit,boot_patch.sh}` with
+   `exit 1` safety stubs so Magisk Manager's `env_check` passes while accidental
+   boot flashing is hard-blocked.
 
-```
-Unable to handle kernel NULL pointer dereference at virtual address 0
-Internal error: Oops: 86000005 [#1] PREEMPT SMP
-Modules linked in: kernelsu(OE+) ...
-Process insmod (pid: 3743)
-pc :           (null)
-lr :           (null)
-```
-
-`pc = lr = 0` is a call through a function pointer that was never set. Reproduced
-twice, including with the manager installed first (the app installs it before
-loading so the module can find and crown it). Note this is not the patching: the
-`.data` and `.text` offsets in `ksu_syms.tsv` match this kernel exactly (delta 0
-on every symbol checked), so the module was built for this very build.
-
-The module's own `ksu_r5g_stage` also reads `task_struct` at fixed offsets
-(`[SP_EL0+0x628]`, `+0x7e0`) and opens `/data/local/tmp/ksu_boot.log`; it is a
-device-specific adaptation, and whatever it expects after that is missing here.
-Without its source this is not debuggable by inspection — the practical fix is to
-build KernelSU-Next from source against `android_kernel_sharp_msm4.19-r` with
-`SH-51A-S3290-config.txt`, not to reuse the 908SH module.
-
-Until then, `sud` + `su` above is the working substitute: no per-app manager UI,
-but a real uid-0 execution channel for anything that can exec the client.
+Manage app permissions in official Magisk Manager (`com.topjohnwu.magisk`, v31.1
+uses explicit grant in the Superuser tab; `/data/adb/magisk.db` persists across
+reboots). After a reboot, re-run `/data/local/tmp/start-magisk.sh` (or tap
+**获取临时 Root** in Kagerou).
 
 
 ## Why not just zero `selinux_state`

@@ -6,7 +6,9 @@ plugins {
 android {
     namespace = "r5gk.boot"
     compileSdk {
-        version = release(36)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
@@ -14,9 +16,10 @@ android {
         minSdk = 26
         // 28 on purpose: untrusted_app_27 keeps exec on app_data_file and the
         // looser seccomp filter, both of which the exploit child needs.
+        //noinspection ExpiredTargetSdkVersion
         targetSdk = 28
-        versionCode = 23
-        versionName = "2.3"
+        versionCode = 25
+        versionName = "2.5"
     }
 
     buildTypes {
@@ -57,11 +60,10 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("dev.rikka.shizuku:aidl:13.1.5")
 
-    // Root from the app's own uid, for the module actions when shell is not
-    // on the KernelSU allowlist.
+    // Root from the app's own uid when Shell is not on Magisk's Superuser allowlist.
     implementation("com.github.topjohnwu.libsu:core:5.2.2")
 
-    implementation(platform("androidx.compose:compose-bom:2026.02.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

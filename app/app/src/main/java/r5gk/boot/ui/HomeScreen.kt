@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,10 +46,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -73,23 +68,15 @@ fun HomeScreen(
     log: String,
     needsShizukuGrant: Boolean,
     showShizuku: Boolean,
-    showRootGuide: Boolean,
-    onDismissRootGuide: () -> Unit,
-    onRootGuideManager: () -> Unit,
     onStart: () -> Unit,
     onManager: () -> Unit,
     onSelfCheck: () -> Unit,
     onShizuku: () -> Unit,
     onGrant: () -> Unit,
     onClearLog: () -> Unit,
-    onZygote: () -> Unit,
-    onLsposed: () -> Unit,
-    onModules: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val running = phase == BootPhase.RUNNING
-    // null, "zygote" or "lsposed": which action is waiting for confirmation.
-    var ask by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -99,7 +86,7 @@ fun HomeScreen(
                     Column {
                         Text("Kagerou", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "AQUOS R5G 临时 Root 引导",
+                            "AQUOS R5G 临时 Root（Magisk）",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -131,12 +118,6 @@ fun HomeScreen(
                 onShizuku = onShizuku,
                 onGrant = onGrant,
             )
-            ModuleCard(
-                running = running,
-                onZygote = { ask = "zygote" },
-                onLsposed = { ask = "lsposed" },
-                onModules = onModules,
-            )
             DeviceInfoCard(rows = rows)
             OutputCard(
                 title = "运行日志",
@@ -153,51 +134,6 @@ fun HomeScreen(
                         Spacer(Modifier.width(4.dp))
                         Text("清空")
                     }
-                },
-            )
-        }
-
-        ask?.let { kind ->
-            val zygote = kind == "zygote"
-            AlertDialog(
-                onDismissRequest = { ask = null },
-                title = { Text(if (zygote) "重启 zygote？" else "一键引导 LSPosed？") },
-                text = {
-                    Text(
-                        if (zygote) {
-                            "将会结束当前所有应用进程!是否确认"
-
-                        } else {
-                            "合并模块 → 启动 zygiskd → 启动 lspd → 热重启 zygote"
-                        },
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        ask = null
-                        if (zygote) onZygote() else onLsposed()
-                    }) { Text("继续") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { ask = null }) { Text("取消") }
-                },
-            )
-        }
-
-        if (showRootGuide) {
-            AlertDialog(
-                onDismissRequest = onDismissRootGuide,
-                title = { Text("没有 root 权限") },
-                text = {
-                    Text(
-                        "操作需要root。请到KSU管理器给予Shell或Kagerou Root权限再重启App继续"
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = onRootGuideManager) { Text("打开 KSU") }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDismissRootGuide) { Text("知道了") }
                 },
             )
         }
@@ -222,7 +158,7 @@ private fun PersistentPartitionWarning() {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    "此设备未解锁,修改分区将导致无法启动,且无法修复(换个U 9008刷吧)",
+                    "此设备未解锁,修改分区将导致无法启动,且无法修复(换个U 9008刷吧)。切勿在 Magisk 中执行直接安装或修补 boot！",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -353,7 +289,7 @@ private fun Actions(
             ) {
                 Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("打开KSU")
+                Text("打开 Magisk")
             }
             OutlinedButton(
                 onClick = onSelfCheck,
@@ -382,57 +318,6 @@ private fun Actions(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("打开Shizuku")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModuleCard(
-    running: Boolean,
-    onZygote: () -> Unit,
-    onLsposed: () -> Unit,
-    onModules: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(icon = Icons.Filled.Build, title = "模块")
-            Text(
-                "因无法使用late-load所以需要手动装载模块与卸载",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
-                    onClick = onZygote,
-                    enabled = !running,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                ) {
-                    Text("重启 zygote", maxLines = 1)
-                }
-                FilledTonalButton(
-                    onClick = onLsposed,
-                    enabled = !running,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                ) {
-                    Text("引导 LSPosed", maxLines = 1)
-                }
-            }
-            OutlinedButton(
-                onClick = onModules,
-                enabled = !running,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-            ) {
-                Text("模块管理", maxLines = 1)
             }
         }
     }

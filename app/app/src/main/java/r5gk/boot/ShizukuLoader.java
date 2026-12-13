@@ -6,7 +6,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 import moe.shizuku.server.IRemoteProcess;
 
@@ -31,9 +30,8 @@ final class ShizukuLoader {
     /** getExternalFilesDir(null) + "/bin" for package r5gk.boot, user 0. */
     static final String EXT = "/storage/emulated/0/Android/data/r5gk.boot/files/bin";
 
-    private static final String KBASE_BASE = "0xffffff8008080000";
-    private static final String PERMISSIVE_OFF = "0x31b6001";
-    private static final String SIGENFORCE_OFF = "0x27b9558";
+    private static final String SELINUX_OFF = "0x31b6000";
+    private static final String SELINUX_VAL_OFF = "0x2a20000";
     private static final long STEP_TIMEOUT_MS = 180000L;
 
     private final File assetsDir;
@@ -57,14 +55,24 @@ final class ShizukuLoader {
             prepare();
             sync();
 
-            // Before root, so the module sees the manager while it scans
-            // /data/app for it (that scan is what hands the manager its root
-            // rights).  Installing afterwards leaves it uncrowned until the
-            // next run.
+            // Guard: if Magisk is already running on this boot, do not re-run.
+            try {
+                Reply existing = spawn(new String[]{"/debug_ramdisk/magisk", "-v"}, new String[0], TMP);
+                if (existing.out.contains("MAGISK")) {
+                    log.line("[+] Magisk 已运行：" + existing.out.trim());
+                    if (installManagerApk) {
+                        installManager();
+                    }
+                    return null;
+                }
+            } catch (Exception ignored) {
+                // /debug_ramdisk/magisk does not exist yet on a clean boot.
+            }
+
             if (installManagerApk) {
                 installManager();
             } else {
-                log.line("[*] KernelSU 管理器已是最新版本");
+                log.line("[*] Magisk 管理器已是最新版本");
             }
 
             log.line("[*] 读取 KASLR slide …");
@@ -75,63 +83,32 @@ final class ShizukuLoader {
             }
             log.line("[+] slide = " + slide);
 
-            long kbase = Long.parseUnsignedLong(KBASE_BASE.substring(2), 16)
-                    + Long.parseUnsignedLong(slide.substring(2), 16);
-            log.line("[*] kbase = 0x" + Long.toHexString(kbase));
-
-            Map<String, Long> map = ElfPatch.loadSyms(new File(assetsDir, "ksu_syms.tsv"));
-            int n = ElfPatch.patch(new File(assetsDir, "kernelsu.ko"),
-                    new File(EXT + "/kernelsu_r5g.ko"), map, kbase);
-            log.line("[+] 已修改" + n + "个符号");
-            if (n == 0) {
-                return "模块符号修改失败,kernelsu.ko可能不匹配";
-            }
-
-            Reply c1 = copyModule();
-            Reply c2 = chmodModule();
-            if (c1.rc != 0 || c2.rc != 0) {
-                return "模块拷贝到 /data/local/tmp 失败：\n" + c1.out + c2.out;
-            }
-
-            log.line("[*] Step 1/3：SELinux → Permissive");
-            if (!chain(slide, true)) {
-                return "宽容SELinux失败：" + shortReason(lastOutput);
+            log.line("[*] Step 1/2：SELinux → Permissive");
+            if (!chainPermissive(slide)) {
+                return "切换 SELinux 宽容模式失败：" + shortReason(lastOutput);
             }
             log.line("[+] " + readEnforce());
 
-            log.line("[*] Step 2/3：sig_enforce → 0");
-            if (!chain(slide, false)) {
-                return "禁用sig_enforce失败：" + shortReason(lastOutput);
-            }
-
-            log.line("[*] Step 3/3：加载模块, 补全SELinux策略");
+            log.line("[*] Step 2/2：启动 RAM 态 Magisk 守护进程");
             Reply rw = rootWrite(slide);
             log.line(rw.out.trim());
-            if (!rw.out.contains("insmod rc=0")) {
-                return "insmod 未确认成功：\n" + rw.out;
+
+            log.line("[*] 验证 Magisk …");
+            Reply mv = retry(new String[]{"/debug_ramdisk/magisk", "-v"}, "MAGISK");
+            if (!mv.out.contains("MAGISK")) {
+                return "magiskd 未确认启动：\n" + mv.out + "\n" + rw.out;
+            }
+            log.line("[+] magisk: " + mv.out.trim());
+
+            Reply sv = retry(new String[]{"/system/bin/su", "-v"}, "MAGISKSU");
+            if (sv.out.contains("MAGISKSU")) {
+                log.line("[+] su: " + sv.out.trim());
+            } else {
+                log.line("[!] /system/bin/su 未就绪：" + sv.out.trim());
             }
 
-            // The script's own tail can be lost when the policy switches back
-            // to enforcing, and the exploit's child returns before the last
-            // policy step is done, so the outcome is checked from here — with a
-            // few retries, because the su domain only appears once magiskpolicy
-            // has injected it.
-            // Absolute paths: the Shizuku child gets an empty environment, so a
-            // bare `id` is not found when the kernel falls back to /system/bin/sh
-            // while ksud is still being installed.
-            //
-            // This is only a smoke test: whether it passes depends on the shell
-            // uid being on the KernelSU allowlist (the manager's "Shell" toggle),
-            // which is the user's choice, so it must not fail the run.
-            log.line("[*] 验证 su …");
-            Reply su = retry(new String[]{"/system/bin/su", "-c", "/system/bin/id"}, "uid=0");
-            if (su.out.contains("uid=0")) {
-                log.line("[+] " + su.out.trim().replace('\n', ' '));
-            } else {
-                log.line("[!] shell没有root权限，跳过");
-            }
             Reply enf = retry(new String[]{"/system/bin/getenforce"}, "Enforcing");
-            log.line("[+] SELinux " + enf.out.trim());
+            log.line("[+] SELinux: " + enf.out.trim());
             if (!enf.out.contains("Enforcing")) {
                 return "SELinux 未回到 Enforcing：\n" + enf.out;
             }
@@ -148,7 +125,9 @@ final class ShizukuLoader {
             throw new IllegalStateException("无法创建 " + EXT);
         }
         for (String name : Loader.ASSETS) {
-            Util.copy(new FileInputStream(new File(assetsDir, name)), new File(bin, name));
+            try (InputStream in = new FileInputStream(new File(assetsDir, name))) {
+                Util.copy(in, new File(bin, name));
+            }
         }
     }
 
@@ -161,9 +140,9 @@ final class ShizukuLoader {
         }
     }
 
-    private boolean chain(String slide, boolean permissive) throws Exception {
+    private boolean chainPermissive(String slide) throws Exception {
         for (int attempt = 1; attempt <= 3; attempt++) {
-            Reply r = permissive ? probePermissive(slide) : probeSigEnforce(slide);
+            Reply r = probePermissive(slide);
             lastOutput = r.out;
 
             boolean done = r.out.contains("route done");
@@ -195,65 +174,45 @@ final class ShizukuLoader {
     private Reply publish() throws Exception {
         return spawn(new String[]{"/system/bin/cp",
                 "/storage/emulated/0/Android/data/r5gk.boot/files/bin/r5g.bin",
+                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/ctxrun",
+                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/magisk",
                 "/storage/emulated/0/Android/data/r5gk.boot/files/bin/magiskpolicy",
-                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/ksu_enforce.sh",
-                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/ksu_load.sh",
-                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/ksu_syms.tsv",
-                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/ksud",
-                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/ksu_modules.sh",
+                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/busybox",
+                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/util_functions.sh",
+                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/magisk_load.sh",
                 "/data/local/tmp/r5gk/"}, new String[0], "/data/local/tmp");
     }
 
     private Reply chmod() throws Exception {
         return spawn(new String[]{"/system/bin/chmod", "751",
                 "/data/local/tmp/r5gk/r5g.bin",
+                "/data/local/tmp/r5gk/ctxrun",
+                "/data/local/tmp/r5gk/magisk",
                 "/data/local/tmp/r5gk/magiskpolicy",
-                "/data/local/tmp/r5gk/ksu_enforce.sh",
-                "/data/local/tmp/r5gk/ksu_load.sh",
-                "/data/local/tmp/r5gk/ksu_modules.sh",
-                "/data/local/tmp/r5gk/ksud"}, new String[0], "/data/local/tmp");
+                "/data/local/tmp/r5gk/busybox",
+                "/data/local/tmp/r5gk/magisk_load.sh"}, new String[0], "/data/local/tmp");
     }
 
     private Reply probePermissive(String slide) throws Exception {
+        // Do NOT pass KEEPALIVE=1: leaving r5g.bin sleeping under Shizuku causes
+        // Shizuku to SIGKILL it when the app closes, which panics in do_group_exit.
         return spawn(new String[]{"/data/local/tmp/r5gk/r5g.bin", "--stack-probe"},
-                new String[]{"IMAGE_DELTA=0", "KASLR_SLIDE=" + slide, "KEEPALIVE=1",
-                        "STACK_CHILD_TARGET=1", "STACK_TARGET_OFF=" + PERMISSIVE_OFF}, TMP,
-                "route done");
-    }
-
-    private Reply probeSigEnforce(String slide) throws Exception {
-        return spawn(new String[]{"/data/local/tmp/r5gk/r5g.bin", "--stack-probe"},
-                new String[]{"IMAGE_DELTA=0", "KASLR_SLIDE=" + slide, "KEEPALIVE=1",
-                        "STACK_ZERO_WRITE=1", "STACK_TARGET_OFF=" + SIGENFORCE_OFF}, TMP,
-                "route done");
+                new String[]{"IMAGE_DELTA=0", "KASLR_SLIDE=" + slide,
+                        "STACK_PARENT_WRITE=1", "STACK_VALUE_OFF=" + SELINUX_VAL_OFF,
+                        "STACK_TARGET_OFF=" + SELINUX_OFF}, TMP);
     }
 
     private Reply rootWrite(String slide) throws Exception {
-        // No keepalive here, so the child really exits: wait for it and take the
-        // whole output (the ksud bootstrap is what we need to see).
         return spawn(new String[]{"/data/local/tmp/r5gk/r5g.bin", "--root-write",
-                "/data/local/tmp/r5gk/ksu_load.sh"},
+                "/data/local/tmp/r5gk/magisk_load.sh"},
                 new String[]{"IMAGE_DELTA=0", "KASLR_SLIDE=" + slide}, TMP);
     }
 
-    private Reply copyModule() throws Exception {
-        return spawn(new String[]{"/system/bin/cp",
-                "/storage/emulated/0/Android/data/r5gk.boot/files/bin/kernelsu_r5g.ko",
-                "/data/local/tmp/r5gk/kernelsu_r5g.ko"}, new String[0], TMP);
-    }
-
-    private Reply chmodModule() throws Exception {
-        return spawn(new String[]{"/system/bin/chmod", "640",
-                "/data/local/tmp/r5gk/kernelsu_r5g.ko"}, new String[0], TMP);
-    }
-
     /**
-     * Installs the bundled KernelSU manager.  Done as shell through the package
-     * service, which is the same path adb takes, so no "install unknown apps"
-     * prompt is involved.  Failure here does not make the root flow fail.
+     * Installs the bundled Magisk Manager APK through pm install -r.
      */
     private void installManager() {
-        log.line("[*] 安装 KernelSU 管理器");
+        log.line("[*] 安装 Magisk 管理器");
         try {
             Reply cp = spawn(new String[]{"/system/bin/cp",
                     "/storage/emulated/0/Android/data/r5gk.boot/files/bin/manager.apk",
@@ -315,11 +274,15 @@ final class ShizukuLoader {
      * child returns, so a single shot can see a half-applied state.
      */
     private Reply retry(String[] argv, String expect) throws Exception {
-        Reply last = null;
+        Reply last = new Reply(-1, "");
         for (int attempt = 1; attempt <= 15; attempt++) {
-            last = spawn(argv, new String[0], TMP);
-            if (last.out.contains(expect)) {
-                return last;
+            try {
+                last = spawn(argv, new String[0], TMP);
+                if (last.out.contains(expect)) {
+                    return last;
+                }
+            } catch (Exception e) {
+                last = new Reply(-1, String.valueOf(e.getMessage()));
             }
             Thread.sleep(1500);
         }
